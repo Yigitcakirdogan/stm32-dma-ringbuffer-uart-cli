@@ -21,7 +21,7 @@ This project solves that using **Circular DMA Reception combined with Hardware I
    - **DMA Transfer-Complete (`TCIF`)** — 100% buffer wrap-around
    - **UART IDLE Line (`USART_SR_IDLE`)** — end of a burst/frame of arbitrary length
 3. **Lock-Free SPSC Ring Buffer (`ring_buffer_t`):** Uses power-of-two masking (`size - 1`) instead of expensive modulo division (`%`), and supports **contiguous block pointers** (`ring_buffer_get_read_block_ptr`) so DMA TX can transmit directly from the ring buffer without intermediate copying.
-4. **Deterministic Embedded Shell (`embedded_cli_t`):** Static-memory command parser with backspace handling, argument tokenization (`argc`/`argv`), and hardware diagnostic commands (`help`, `status`, `mem`, `gpio`, `reboot`).
+4. **Deterministic Embedded Shell (`embedded_cli_t`):** Static-memory command parser with four-line history, backspace handling, argument tokenization (`argc`/`argv`), and hardware diagnostic commands (`help`, `status`, `mem`, `gpio`, `reboot`).
 
 ---
 
@@ -70,7 +70,7 @@ stm32-dma-ringbuffer-uart-cli/
 
 ---
 
-## Memory Footprint (Compiled with `arm-none-eabi-gcc -Os`)
+## Memory Footprint (before command history, compiled with `arm-none-eabi-gcc -Os`)
 
 | Module | Flash (`.text` + `.rodata`) | Static RAM (`.bss` + `.data`) | Heap Usage |
 | :--- | :---: | :---: | :---: |
@@ -90,6 +90,14 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ctest --test-dir build --output-on-failure
 ```
+
+### Command history
+
+Use Up and Down in an ANSI terminal to browse the last four nonblank lines.
+Up replaces the current input. Down past the newest entry clears the line.
+Edit with Backspace and press Enter to run the displayed command.
+Each CLI instance adds 512 bytes for the four lines and four bytes of state.
+The flash sizes above predate history and will vary with the build.
 
 ### Example CLI Session Output
 

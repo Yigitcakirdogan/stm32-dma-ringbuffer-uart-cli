@@ -161,12 +161,76 @@ static void test_cli_command_execution(void)
     printf("[PASS] test_cli_command_execution\n");
 }
 
+static void feed_cli(embedded_cli_t *cli, const char *keys)
+{
+    /* Poll once per byte so even the two halves of an escape sequence are split. */
+    while (*keys != '\0') {
+        TEST_ASSERT(ring_buffer_put(&cli->uart->rx_ring, (uint8_t)*keys++));
+        embedded_cli_poll(cli);
+        while (cli->uart->tx_dma_busy) {
+            uart_dma_tx_complete_isr(cli->uart);
+        }
+    }
+}
+
+static void test_cli_history(void)
+{
+    uart_dma_handle_t huart;
+    embedded_cli_t cli;
+    uart_dma_hal_ops_t ops = {
+        .start_tx_dma = mock_start_tx_dma,
+        .gpio_write_pin = mock_gpio_write
+    };
+
+    mock_tx_len = 0U;
+    mock_gpio_a5 = false;
+    TEST_ASSERT(uart_dma_init(&huart, &ops));
+    TEST_ASSERT(embedded_cli_init(&cli, &huart, "test> "));
+    feed_cli(&cli, "\x1b[A\x1b[B");
+    TEST_ASSERT(cli.line_pos == 0U);
+
+    feed_cli(&cli, "status\rmem\rstatus\rgpio A 5 0\rgpio A 5 1\r\n   \r");
+    TEST_ASSERT(cli.commands_executed == 5U);
+    TEST_ASSERT(mock_gpio_a5);
+    mock_tx_len = 0U;
+    feed_cli(&cli, "\x1b[A");
+    TEST_ASSERT(strcmp(mock_tx_capture, "\r\x1b[2Ktest> gpio A 5 1") == 0);
+    feed_cli(&cli, "\x1b[A");
+    TEST_ASSERT(strcmp(cli.line_buf, "gpio A 5 0") == 0);
+    TEST_ASSERT(mock_gpio_a5 && (cli.commands_executed == 5U));
+
+    /* Clamp at the oldest retained entry, then return to a blank line. */
+    feed_cli(&cli, "\x1b[A\x1b[A\x1b[A");
+    TEST_ASSERT(strcmp(cli.line_buf, "mem") == 0);
+    feed_cli(&cli, "\x1b[B");
+    TEST_ASSERT(strcmp(cli.line_buf, "status") == 0);
+    feed_cli(&cli, "\x1b[B\x1b[B\x1b[B\x1b[B");
+    TEST_ASSERT(cli.line_pos == 0U && cli.line_buf[0] == '\0');
+
+    /* Edit and execute a copy. Unsupported arrow and Delete do not add text. */
+    feed_cli(&cli, "\x1b[A\x1b[C\x1b[3~\b0\r");
+    TEST_ASSERT(!mock_gpio_a5 && (cli.commands_executed == 6U));
+    feed_cli(&cli, "\x1b[A\x1b[A");
+    TEST_ASSERT(strcmp(cli.line_buf, "gpio A 5 1") == 0);
+
+    feed_cli(&cli, "\x1b[B\x1b[B");
+    char full[CLI_MAX_LINE_LENGTH];
+    memset(full, 'x', sizeof(full) - 1U);
+    full[sizeof(full) - 1U] = '\0';
+    feed_cli(&cli, full);
+    feed_cli(&cli, "\r\x1b[A!");
+    TEST_ASSERT(cli.line_pos == sizeof(full) - 1U);
+    TEST_ASSERT(strcmp(cli.line_buf, full) == 0);
+    printf("[PASS] test_cli_history\n");
+}
+
 int main(void)
 {
     printf("=== Running STM32 UART DMA & Ring Buffer Test Suite ===\n");
     test_ring_buffer_wrap_and_overflow();
     test_dma_circular_idle_ingestion();
     test_cli_command_execution();
+    test_cli_history();
     printf("=== All tests passed successfully! ===\n");
     return 0;
 }
