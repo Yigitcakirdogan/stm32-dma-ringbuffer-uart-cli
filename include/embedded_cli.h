@@ -19,6 +19,7 @@ extern "C" {
 #define CLI_MAX_LINE_LENGTH  128U
 #define CLI_MAX_ARGS         8U
 #define CLI_MAX_COMMANDS     16U
+#define CLI_HISTORY_DEPTH    4U
 
 struct embedded_cli_s;
 
@@ -38,6 +39,11 @@ typedef struct embedded_cli_s {
     size_t               command_count;
     uint32_t             commands_executed;
     const char          *prompt;
+    char                 history[CLI_HISTORY_DEPTH][CLI_MAX_LINE_LENGTH];
+    uint8_t              history_next;
+    uint8_t              history_count;
+    uint8_t              history_offset; /* zero for a new line, one for the newest */
+    uint8_t              escape_state;
 } embedded_cli_t;
 
 /**
@@ -57,6 +63,7 @@ void embedded_cli_poll(embedded_cli_t *cli);
 
 /**
  * @brief Feed a single character into the CLI lexer/line editor.
+ *        ANSI Up/Down recall earlier/later lines. Enter submits the edited line.
  */
 void embedded_cli_process_char(embedded_cli_t *cli, char ch);
 

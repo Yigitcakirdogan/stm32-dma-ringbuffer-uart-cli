@@ -188,16 +188,79 @@ bool embedded_cli_register(embedded_cli_t *cli, const cli_command_t *cmd)
     return true;
 }
 
+static void remember_line(embedded_cli_t *cli)
+{
+    if (strspn(cli->line_buf, " ") == cli->line_pos) {
+        return;
+    }
+
+    /* Save the original arguments before tokenize_line inserts NULs. */
+    memcpy(cli->history[cli->history_next], cli->line_buf, cli->line_pos + 1U);
+    cli->history_next = (cli->history_next + 1U) % CLI_HISTORY_DEPTH;
+    if (cli->history_count < CLI_HISTORY_DEPTH) {
+        cli->history_count++;
+    }
+}
+
+static void recall_line(embedded_cli_t *cli, char key)
+{
+    if ((key == 'A') && (cli->history_offset < cli->history_count)) {
+        cli->history_offset++;
+    } else if ((key == 'B') && (cli->history_offset > 0U)) {
+        cli->history_offset--;
+    } else {
+        return;
+    }
+
+    const char *line = "";
+    if (cli->history_offset > 0U) {
+        size_t slot = (cli->history_next + CLI_HISTORY_DEPTH - cli->history_offset)
+                      % CLI_HISTORY_DEPTH;
+        line = cli->history[slot];
+    }
+    cli->line_pos = strlen(line);
+    memcpy(cli->line_buf, line, cli->line_pos + 1U);
+    uart_dma_print(cli->uart, "\r\x1b[2K");
+    uart_dma_print(cli->uart, cli->prompt);
+    uart_dma_print(cli->uart, cli->line_buf);
+}
+
+enum { ESC_IDLE, ESC_SEEN, ESC_CSI, ESC_SKIP };
+
 void embedded_cli_process_char(embedded_cli_t *cli, char ch)
 {
     if (cli == NULL) {
         return;
     }
 
+    /* A single arrow sequence can span multiple UART polls. */
+    if (ch == '\x1b') {
+        cli->escape_state = ESC_SEEN;
+        return;
+    }
+    if ((cli->escape_state == ESC_SEEN) && (ch == '[')) {
+        cli->escape_state = ESC_CSI;
+        return;
+    }
+    if ((cli->escape_state >= ESC_CSI) && (ch >= 0x20) && (ch <= 0x7E)) {
+        if (ch < 0x40) {
+            cli->escape_state = ESC_SKIP; /* Ignore parameterized CSI sequences. */
+        } else {
+            if (cli->escape_state == ESC_CSI) {
+                recall_line(cli, ch);
+            }
+            cli->escape_state = ESC_IDLE;
+        }
+        return;
+    }
+    cli->escape_state = ESC_IDLE;
+
     if ((ch == '\r') || (ch == '\n')) {
+        cli->history_offset = 0U;
         uart_dma_print(cli->uart, "\r\n");
         cli->line_buf[cli->line_pos] = '\0';
         if (cli->line_pos > 0U) {
+            remember_line(cli);
             execute_line(cli);
         }
         cli->line_pos = 0U;
